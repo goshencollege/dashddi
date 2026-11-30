@@ -43,6 +43,10 @@ dashddi_deploy_hook: ""
 # behaviour (certify every publicly-reachable A/AAAA/CNAME FQDN).
 dashddi_names: ""
 
+# Set to true for a separate certificate per name instead of one covering
+# them all (dns_dashddi_cert_per_name - see the README).
+dashddi_cert_per_name: false
+
 # Set to true to publish a CAA record at each issued FQDN after every successful
 # (re)issuance, authorizing the CA that issued the certificate. The CA is
 # auto-detected from the ACME server certbot was told to use (Let's Encrypt by
