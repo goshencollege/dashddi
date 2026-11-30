@@ -216,6 +216,33 @@ still enforces ownership per name at DNS-01 validation time — a name matched o
 wildcard record (e.g. `foo.example.com` matched by a `*.example.com` A record) is
 accepted; an unrelated name is rejected with a `403`.
 
+### One certificate per name
+
+By default `dashddi cert` requests a single certificate covering all of the host's
+names. To keep a separate certificate for each name instead — e.g. a web server whose
+virtual hosts each use their own — set `dns_dashddi_cert_per_name` in the credentials
+file:
+
+```ini
+dns_dashddi_cert_per_name = true
+```
+
+or pass `--per-name`. Each name then gets its own `certbot certonly --cert-name <name>
+-d <name>` run, so the certificates still follow the host's names in DashDDI (a name
+added to the host gets its own certificate on the next run) while staying separate:
+
+- The certificate is named after the FQDN (`/etc/letsencrypt/live/<fqdn>/`). A wildcard
+  `*.example.com` becomes `wildcard.example.com`.
+- An existing certificate with that name is renewed in place, when it's due, even if it
+  was originally issued another way (e.g. `--webroot`) — certbot switches it to DNS-01
+  validation at that renewal. A multi-name certificate with that name is cut down to
+  just its own name.
+- One name failing doesn't stop the others; the run exits non-zero if any failed.
+- A certificate that matches none of the host's names any more is listed as a note,
+  not renewed or deleted.
+
+Combines with `dns_dashddi_names`/`--names`, `--caa` and `--https` as usual.
+
 ### Publishing CAA/HTTPS records after issuance
 
 **CAA** — set `dns_dashddi_caa = true` in the credentials file, or pass `--caa` on the
@@ -292,6 +319,7 @@ An example playbook is at `ansible/dashddi.yml`.
 | `dashddi_force_token_regenerate` | `false` | Set to `true` to revoke and replace the existing host token |
 | `dashddi_deploy_hook` | `""` | Optional command passed to certbot as `--deploy-hook` after each successful renewal. For the DashDDI server itself, set this to the absolute path of `docker/certbot-deploy.sh` in the project directory (e.g. `/opt/dashddi/docker/certbot-deploy.sh`) to automatically push the new cert into Docker. Leave empty for other hosts. |
 | `dashddi_names` | `""` | Optional comma-separated explicit FQDN list — see "Requesting a subset of names" above. Leave empty for the default auto-discovery behaviour. |
+| `dashddi_cert_per_name` | `false` | Set to `true` for a separate certificate per name — see "One certificate per name" above |
 | `dashddi_caa` | `false` | Set to `true` to publish a CAA record (CA auto-detected) at each issued FQDN |
 | `dashddi_https` | `false` | Set to `true` to publish an HTTPS record (default value) at each issued FQDN |
 | `dashddi_https_value` | `""` | Optional explicit HTTPS record value, e.g. `1 . alpn=h2,h3` (implies `dashddi_https`) |

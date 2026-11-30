@@ -41,6 +41,11 @@ dns_dashddi_agree_tos = true
 # "foo.example.com" and "bar.example.com" as explicit SAN entries):
 #   dns_dashddi_names = foo.example.com,bar.example.com
 
+# Optional: a separate certificate for each name (named after it) instead of
+# one certificate covering them all - see "One certificate per name" in the
+# README:
+#   dns_dashddi_cert_per_name = true
+
 # Optional: after every successful (re)issuance, create/update a CAA and/or
 # HTTPS record at each issued FQDN via the DashDDI self-service API. Each
 # manages at most one record per name (matched by hostname+domain+type) — if

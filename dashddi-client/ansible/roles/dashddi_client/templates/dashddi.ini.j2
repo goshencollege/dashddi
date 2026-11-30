@@ -8,6 +8,9 @@ dns_dashddi_email = {{ dashddi_email }}
 {% if dashddi_names %}
 dns_dashddi_names = {{ dashddi_names }}
 {% endif %}
+{% if dashddi_cert_per_name %}
+dns_dashddi_cert_per_name = true
+{% endif %}
 {% if dashddi_caa %}
 dns_dashddi_caa = true
 {% endif %}

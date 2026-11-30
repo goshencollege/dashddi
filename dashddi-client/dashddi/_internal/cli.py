@@ -60,6 +60,7 @@ class Credentials:
     https_value: str
     agree_tos: bool
     email: str
+    cert_per_name: bool = False
 
 
 def _prompt_tos_and_email() -> "tuple[bool, str]":
@@ -199,6 +200,7 @@ def _read_credentials(path: str) -> Credentials:
         https_value=https_value,
         agree_tos=_parse_bool(section.get("dns_dashddi_agree_tos", "")),
         email=section.get("dns_dashddi_email", "").strip(),
+        cert_per_name=_parse_bool(section.get("dns_dashddi_cert_per_name", "")),
     )
 
 
@@ -324,6 +326,8 @@ def _renewal_command(args: argparse.Namespace) -> list[str]:
         cmd += ["--names", args.names]
     if args.caa:
         cmd.append("--caa")
+    if args.per_name:
+        cmd.append("--per-name")
     if args.https_value:
         cmd += ["--https-value", args.https_value]
     elif args.https:
@@ -387,6 +391,8 @@ def _cmd_cert(args: argparse.Namespace) -> int:
     creds = _ensure_tos_agreement(args.credentials, creds)
     if args.caa:
         creds.caa = True
+    if args.per_name:
+        creds.cert_per_name = True
     if args.https_value:
         creds.https = True
         creds.https_value = args.https_value
@@ -410,9 +416,7 @@ def _cmd_cert(args: argparse.Namespace) -> int:
             "to list them explicitly."
         )
 
-    print(f"Requesting certificate for {len(fqdns)} domain(s): {', '.join(fqdns)}")
-
-    cmd = [
+    base = [
         "certbot", "certonly",
         "--non-interactive",
         "--agree-tos",
@@ -420,19 +424,93 @@ def _cmd_cert(args: argparse.Namespace) -> int:
         "--dns-dashddi-credentials", args.credentials,
     ]
     if creds.email:
-        cmd += ["--email", creds.email]
+        base += ["--email", creds.email]
     else:
-        cmd.append("--register-unsafely-without-email")
-    for fqdn in fqdns:
-        cmd += ["-d", fqdn]
-    cmd += args.certbot_args
+        base.append("--register-unsafely-without-email")
 
-    result = subprocess.call(cmd)
-    if result == 0:
-        _publish_records(creds, fqdns, args.certbot_args)
-        if args.schedule:
-            _ensure_renewal_schedule(args)
+    if creds.cert_per_name:
+        result = _cert_per_name(creds, fqdns, base, args.certbot_args)
+    else:
+        print(f"Requesting certificate for {len(fqdns)} domain(s): {', '.join(fqdns)}")
+        cmd = list(base)
+        for fqdn in fqdns:
+            cmd += ["-d", fqdn]
+        cmd += args.certbot_args
+        result = subprocess.call(cmd)
+        if result == 0:
+            _publish_records(creds, fqdns, args.certbot_args)
+
+    if result == 0 and args.schedule:
+        _ensure_renewal_schedule(args)
     return result
+
+
+def _cert_name(fqdn: str) -> str:
+    """Certificate (lineage) name for one FQDN in per-name mode.
+
+    The FQDN itself, so an existing certificate issued for just that name -
+    whose lineage certbot named after it - is renewed in place, keeping its
+    /etc/letsencrypt/live/<name>/ path. A wildcard becomes "wildcard.<domain>",
+    since "*" doesn't belong in a directory name.
+    """
+    return "wildcard." + fqdn[2:] if fqdn.startswith("*.") else fqdn
+
+
+def _certbot_config_dir(certbot_args: list[str]) -> str:
+    for i, arg in enumerate(certbot_args):
+        if arg == "--config-dir" and i + 1 < len(certbot_args):
+            return certbot_args[i + 1]
+        if arg.startswith("--config-dir="):
+            return arg.split("=", 1)[1]
+    return "/etc/letsencrypt"
+
+
+def _cert_per_name(
+    creds: Credentials, fqdns: list[str], base: list[str], certbot_args: list[str]
+) -> int:
+    """Request or renew one certificate per FQDN instead of one covering them all.
+
+    Each runs as its own `certbot certonly --cert-name <name> -d <fqdn>`, so the
+    set of certificates follows the host's names in DashDDI (a new name gets its
+    own certificate on the next run) while each stays separate. One name failing
+    doesn't stop the others; the run fails if any did.
+    """
+    print(
+        f"Requesting {len(fqdns)} certificate(s), one per name: {', '.join(fqdns)}"
+    )
+    failed = []
+    for fqdn in fqdns:
+        name = _cert_name(fqdn)
+        print(f"--- {fqdn} (certificate {name})", flush=True)
+        rc = subprocess.call(base + ["--cert-name", name, "-d", fqdn] + certbot_args)
+        if rc == 0:
+            _publish_records(creds, [fqdn], certbot_args)
+        else:
+            failed.append(fqdn)
+
+    # Certificates no longer matching any of the host's names aren't renewed
+    # from here (certbot's own `renew` would still pick them up, if it runs).
+    # Report them rather than deleting - something may still use them.
+    renewal_dir = os.path.join(_certbot_config_dir(certbot_args), "renewal")
+    wanted = {_cert_name(f) for f in fqdns}
+    try:
+        existing = sorted(
+            f[: -len(".conf")] for f in os.listdir(renewal_dir) if f.endswith(".conf")
+        )
+    except OSError:
+        existing = []
+    for name in existing:
+        if name not in wanted:
+            print(
+                f"Note: certificate {name} isn't one of this host's names in DashDDI "
+                f"and isn't renewed by dashddi cert (`certbot delete --cert-name {name}` "
+                "removes it once nothing uses it)."
+            )
+
+    if failed:
+        print(f"Error: {len(failed)} of {len(fqdns)} failed: {', '.join(failed)}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main() -> None:
@@ -484,6 +562,17 @@ def main() -> None:
             "the CA that issued the certificate (auto-detected from the ACME server "
             "used — Let's Encrypt by default, or whatever --server points at). "
             "Same effect as dns_dashddi_caa = true in the credentials file."
+        ),
+    )
+    cert_parser.add_argument(
+        "--per-name",
+        action="store_true",
+        help=(
+            "Request a separate certificate for each FQDN (named after it; a "
+            "wildcard *.example.com becomes wildcard.example.com) instead of one "
+            "covering them all. Existing single-name certificates with those names "
+            "are renewed in place. Same effect as dns_dashddi_cert_per_name = true "
+            "in the credentials file."
         ),
     )
     cert_parser.add_argument(
