@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Entity\DhcpServer;
 use App\Form\DhcpServerType;
 use App\Message\PushAllDhcpMessage;
+use App\Messenger\PushDeduplication;
 use App\Repository\DhcpServerRepository;
 use App\Service\SshKeyService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -13,7 +14,6 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Messenger\Stamp\DeduplicateStamp;
 use Symfony\Component\Routing\Attribute\Route;
 
 #[Route('/dhcp-servers')]
@@ -127,7 +127,7 @@ class DhcpServerController extends AbstractController
             return $this->json(['error' => 'No DHCP servers configured.'], 400);
         }
 
-        $bus->dispatch(new PushAllDhcpMessage(), [new DeduplicateStamp('push_dhcp_all')]);
+        $bus->dispatch(new PushAllDhcpMessage(), [PushDeduplication::stamp('push_dhcp_all')]);
 
         return $this->json(['queued' => true, 'count' => $count], 202);
     }

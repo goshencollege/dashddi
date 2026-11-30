@@ -3,6 +3,8 @@
 namespace App\Tests\Unit\EventListener;
 
 use App\Entity\NetworkInterface;
+use App\Message\PushAllDhcpMessage;
+use App\Message\PushDnsMessage;
 use App\EventListener\EntityPushListener;
 use App\Service\PushScopeService;
 use App\Service\PushSuppressionContext;
@@ -14,6 +16,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DeduplicateStamp;
 
 class EntityPushListenerTest extends TestCase
 {
@@ -145,5 +148,38 @@ class EntityPushListenerTest extends TestCase
 
         $this->listener->postUpdate($args);
         $this->listener->postFlush($this->makeFlushArgs());
+    }
+
+    public function testDnsAndDhcpPushesOnlyDeduplicateWhileQueued(): void
+    {
+        // A change saved while a push is running must queue another push -
+        // the running one read the database before the change. See
+        // App\Messenger\PushDeduplication.
+        $iface = new NetworkInterface();
+        $args  = $this->makeUpdateArgs($iface, ['hostname' => ['old-host', 'new-host']]);
+
+        $this->scope->method('dnsServerIdsFor')->willReturn([7]);
+        $this->scope->method('clearpassMacsFor')->willReturn([]);
+        $this->scope->method('affectsDhcp')->willReturn(true);
+
+        $stamps = [];
+        $this->bus->expects($this->exactly(2))
+            ->method('dispatch')
+            ->willReturnCallback(function (object $message, array $s) use (&$stamps) {
+                $stamps[$message::class] = $s;
+                return new Envelope($message);
+            });
+
+        $this->listener->postUpdate($args);
+        $this->listener->postFlush($this->makeFlushArgs());
+
+        foreach ([PushDnsMessage::class => 'push_dns_7', PushAllDhcpMessage::class => 'push_dhcp_all'] as $class => $key) {
+            $this->assertArrayHasKey($class, $stamps);
+            $this->assertCount(1, $stamps[$class]);
+            $stamp = $stamps[$class][0];
+            $this->assertInstanceOf(DeduplicateStamp::class, $stamp);
+            $this->assertSame($key, (string) $stamp->getKey());
+            $this->assertTrue($stamp->onlyDeduplicateInQueue());
+        }
     }
 }
