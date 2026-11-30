@@ -6,6 +6,7 @@ use App\Entity\Host;
 use App\Message\PushAllDhcpMessage;
 use App\Message\PushClearpassMessage;
 use App\Message\PushDnsMessage;
+use App\Messenger\PushDeduplication;
 use App\Service\PushScopeService;
 use App\Service\PushSuppressionContext;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
@@ -117,7 +118,7 @@ class EntityPushListener
         $this->pendingAllDhcp             = false;
 
         foreach (array_keys($dnsIds) as $id) {
-            $this->bus->dispatch(new PushDnsMessage($id), [new DeduplicateStamp('push_dns_' . $id)]);
+            $this->bus->dispatch(new PushDnsMessage($id), [PushDeduplication::stamp('push_dns_' . $id)]);
         }
 
         if (!$this->suppression->isClearpassSuppressed()) {
@@ -141,7 +142,7 @@ class EntityPushListener
         }
 
         if ($allDhcp) {
-            $this->bus->dispatch(new PushAllDhcpMessage(), [new DeduplicateStamp('push_dhcp_all')]);
+            $this->bus->dispatch(new PushAllDhcpMessage(), [PushDeduplication::stamp('push_dhcp_all')]);
         }
     }
 
