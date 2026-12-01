@@ -112,7 +112,32 @@ below, handles these for you.)
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--dns-dashddi-credentials` | Path to the credentials INI file | *(required)* |
-| `--dns-dashddi-propagation-seconds` | Seconds to wait for DNS propagation before asking the CA to validate | `30` |
+| `--dns-dashddi-max-wait` | Seconds to keep checking the zone's nameservers for the challenge records before asking the CA to validate anyway; `0` turns checking off | `300` |
+| `--dns-dashddi-propagation-seconds` | Fixed wait used instead when checking is off or the nameservers can't be looked up | `30` |
+
+### Waiting for the records
+
+DashDDI publishes a challenge record by queuing a push to its DNS servers, so a record can
+take anywhere from seconds to over a minute to go live. Rather than sleep for a fixed time,
+the plugin asks each of the zone's authoritative nameservers directly, every 5 seconds,
+until all of them serve every challenge record - then hands over to the CA straight away.
+
+The nameservers and their addresses are looked up through public resolvers (1.1.1.1,
+8.8.8.8, 9.9.9.9), not the host's own: inside a split-horizon setup the host would get
+internal addresses, whose view never carries the challenge records. Two credentials-file
+settings change this:
+
+```ini
+# Public resolvers used to find the zone's nameservers
+dns_dashddi_resolvers = 192.0.2.53
+# Or skip discovery and check these nameserver addresses directly
+dns_dashddi_nameservers = 198.51.100.1, 198.51.100.2
+```
+
+A nameserver that doesn't answer at all (e.g. an IPv6 address the host can't reach) is
+skipped. If the nameservers can't be looked up, the plugin falls back to
+`--dns-dashddi-propagation-seconds`; if the records still aren't everywhere after
+`--dns-dashddi-max-wait`, it lets the CA try anyway.
 
 ## How it works
 
@@ -315,7 +340,7 @@ An example playbook is at `ansible/dashddi.yml`.
 | `dashddi_credentials_path` | `/etc/dashddi/dashddi.ini` | Where to write the credentials file |
 | `dashddi_venv_path` | `/opt/certbot` | Virtualenv path for certbot and the plugin |
 | `dashddi_plugin_source` | `git+https://github.com/goshencollege/dashddi/…` | pip-installable source for the plugin |
-| `dashddi_propagation_seconds` | `30` | DNS propagation wait passed to certbot |
+| `dashddi_propagation_seconds` | `30` | Fallback fixed wait passed to certbot (used only when the nameservers can't be checked) |
 | `dashddi_force_token_regenerate` | `false` | Set to `true` to revoke and replace the existing host token |
 | `dashddi_deploy_hook` | `""` | Optional command passed to certbot as `--deploy-hook` after each successful renewal. For the DashDDI server itself, set this to the absolute path of `docker/certbot-deploy.sh` in the project directory (e.g. `/opt/dashddi/docker/certbot-deploy.sh`) to automatically push the new cert into Docker. Leave empty for other hosts. |
 | `dashddi_names` | `""` | Optional comma-separated explicit FQDN list — see "Requesting a subset of names" above. Leave empty for the default auto-discovery behaviour. |
@@ -378,15 +403,11 @@ enable the **Public view** checkbox.
 
 **Validation fails despite record being created**
 
-Increase the propagation wait time:
-
-```bash
-certbot certonly \
-  --authenticator dns-dashddi \
-  --dns-dashddi-credentials /etc/dashddi/dashddi.ini \
-  --dns-dashddi-propagation-seconds 60 \
-  -d myhost.example.com
-```
+Run with `-v` to see which nameservers the plugin checks. If they aren't the
+addresses the internet sees, set `dns_dashddi_nameservers` (see
+[Waiting for the records](#waiting-for-the-records)). If the plugin "gave up" waiting,
+pushes from DashDDI are taking longer than `--dns-dashddi-max-wait`. Check its workers,
+or raise the limit.
 
 ## Upgrading from certbot-dns-dashddi v2
 

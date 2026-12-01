@@ -1,10 +1,16 @@
 """Certbot DNS authenticator plugin for DashDDI (host-scoped token)."""
 import logging
+import time
 from typing import Any, Callable
 
+import dns.exception
 import requests
-from certbot import errors
+from certbot import achallenges, errors
+from certbot.display import util as display_util
 from certbot.plugins import dns_common
+from acme import challenges
+
+from . import propagation
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +33,62 @@ class Authenticator(dns_common.DNSAuthenticator):
     ) -> None:
         super().add_parser_arguments(add, default_propagation_seconds)
         add("credentials", help="Path to the DashDDI credentials INI file.")
+        add(
+            "max-wait",
+            default=300,
+            type=int,
+            help=(
+                "Check the zone's authoritative nameservers until they all serve the "
+                "challenge records, for up to this many seconds, instead of sleeping "
+                "for --dns-dashddi-propagation-seconds. 0 turns checking off. If the "
+                "nameservers can't be checked, the plugin falls back to the sleep."
+            ),
+        )
+
+    def perform(
+        self, achalls: "list[achallenges.AnnotatedChallenge]"
+    ) -> "list[challenges.ChallengeResponse]":
+        """Create the records, then wait until they're live instead of a fixed sleep."""
+        max_wait = self.conf("max-wait")
+        if not max_wait:
+            return super().perform(achalls)
+
+        self._setup_credentials()
+        self._attempt_cleanup = True
+        responses = []
+        wanted = []
+        for achall in achalls:
+            domain = achall.identifier.value
+            validation_name = achall.validation_domain_name(domain)
+            validation = achall.validation(achall.account_key)
+            self._perform(domain, validation_name, validation)
+            responses.append(achall.response(achall.account_key))
+            wanted.append(propagation.Challenge(validation_name, validation))
+
+        display_util.notify(
+            f"Waiting up to {max_wait} seconds for the nameservers to serve the challenge records"
+        )
+        started = time.monotonic()
+        try:
+            if propagation.wait_for_records(
+                wanted,
+                max_wait,
+                resolvers=self._list_setting("resolvers") or propagation.DEFAULT_RESOLVERS,
+                nameservers=self._list_setting("nameservers"),
+            ):
+                logger.info("Challenge records live after %ds", time.monotonic() - started)
+        except dns.exception.DNSException as e:
+            seconds = self.conf("propagation-seconds")
+            display_util.notify(
+                f"Couldn't check the nameservers ({e}); waiting {seconds} seconds instead"
+            )
+            time.sleep(seconds)
+        return responses
+
+    def _list_setting(self, key: str) -> "list[str]":
+        """A comma/space-separated list from the credentials file, e.g. dns_dashddi_nameservers."""
+        raw = self.credentials.conf(key) or ""
+        return [v for v in raw.replace(",", " ").split() if v]
 
     def more_info(self) -> str:
         return (
