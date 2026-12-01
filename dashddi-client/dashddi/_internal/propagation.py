@@ -8,7 +8,7 @@ directly until all of them serve the record, as the CA will.
 
 The nameservers are found through public resolvers, not the host's own: hosts
 on the inside of a split-horizon setup resolve them to internal addresses,
-which answer from a view that doesn't carry the challenge record at all.
+which can update on a different schedule from the servers the CA asks.
 Querying the authoritative servers directly (rather than a recursive resolver)
 also avoids being misled by cached NXDOMAIN answers.
 """

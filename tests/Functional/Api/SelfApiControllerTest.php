@@ -2,6 +2,7 @@
 
 namespace App\Tests\Functional\Api;
 
+use App\Controller\Api\SelfApiController;
 use App\Entity\ApiToken;
 use App\Entity\DnsView;
 use App\Entity\Domain;
@@ -199,6 +200,7 @@ class SelfApiControllerTest extends AppWebTestCase
         $this->assertSame(RecordType::TXT, $record->getType());
         $this->assertSame($iface->getId(), $record->getNetworkInterface()->getId());
         $this->assertSame(TxtRecordValueValidator::normalizeTxtValue('ACME_TOKEN_VALUE_123'), $record->getValue());
+        $this->assertSame(SelfApiController::CHALLENGE_TTL, $record->getTtl());
         $this->assertCount(1, $record->getViews());
         $this->assertSame($view->getId(), $record->getViews()->first()->getId());
     }

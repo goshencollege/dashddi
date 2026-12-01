@@ -25,6 +25,14 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 #[Route('/api/self')]
 class SelfApiController extends AbstractController
 {
+    /**
+     * TTL for ACME challenge TXT records. Each record lives for a single validation
+     * and is replaced by a new value on the next run, so a resolver or DNS proxy that
+     * caches it for the zone default (often a day) keeps serving a dead value - and a
+     * client checking whether its new record is live sees the old one instead.
+     */
+    public const CHALLENGE_TTL = 60;
+
     public function __construct(
         private readonly DomainRepository $domainRepository,
         private readonly VirtualIpRepository $virtualIpRepository,
@@ -80,6 +88,7 @@ class SelfApiController extends AbstractController
         $record->setHostname($challengeHostname);
         $record->setType(RecordType::TXT);
         $record->setValue(TxtRecordValueValidator::normalizeTxtValue($validation));
+        $record->setTtl(self::CHALLENGE_TTL);
         $record->setDomain($targetDomain);
         $record->setNetworkInterface($sourceRecord->getNetworkInterface());
         $record->setVirtualIp($sourceRecord->getVirtualIp());
