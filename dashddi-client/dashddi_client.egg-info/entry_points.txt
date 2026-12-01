@@ -1,5 +1,0 @@
-[certbot.plugins]
-dns-dashddi = dashddi._internal.authenticator:Authenticator
-
-[console_scripts]
-dashddi = dashddi._internal.cli:main

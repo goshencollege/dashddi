@@ -1,8 +1,0 @@
-Metadata-Version: 2.4
-Name: dashddi-client
-Version: 3.4.0
-Summary: DashDDI host self-service client: Certbot DNS-01 authenticator, certificate CLI, and CAA/HTTPS record publishing
-Requires-Python: >=3.9
-Requires-Dist: certbot>=2.0
-Requires-Dist: dnspython>=2.0
-Requires-Dist: requests>=2.28
