@@ -124,8 +124,8 @@ until all of them serve every challenge record - then hands over to the CA strai
 
 The nameservers and their addresses are looked up through public resolvers (1.1.1.1,
 8.8.8.8, 9.9.9.9), not the host's own: inside a split-horizon setup the host would get
-internal addresses, whose view never carries the challenge records. Two credentials-file
-settings change this:
+internal addresses, which can update on a different schedule from the servers the CA
+asks. Two credentials-file settings change this:
 
 ```ini
 # Public resolvers used to find the zone's nameservers
@@ -138,6 +138,10 @@ A nameserver that doesn't answer at all (e.g. an IPv6 address the host can't rea
 skipped. If the nameservers can't be looked up, the plugin falls back to
 `--dns-dashddi-propagation-seconds`; if the records still aren't everywhere after
 `--dns-dashddi-max-wait`, it lets the CA try anyway.
+
+The check sees what the host's network path returns. A firewall or DNS proxy that answers
+outbound DNS from a cache can hide a new record until the cached answer expires; DashDDI
+gives challenge records a 60-second TTL to keep that short.
 
 ## How it works
 
