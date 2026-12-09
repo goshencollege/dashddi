@@ -381,7 +381,18 @@ curl -s -X POST https://dashddi.example.com/api/dhcp/lease \
         </ul>
         <p class="mb-1"><strong>Pull behavior:</strong> first run fetches sessions from the past hour; subsequent runs fetch only sessions newer than the last pull; duplicates are skipped; sessions are fetched in batches of 1000.</p>
         <pre class="bg-body-secondary rounded p-3 small mb-1"><code>docker compose exec app bin/console app:pull-clearpass-logs</code></pre>
-        <p class="text-muted small mb-0">Auth log pulls can also be scheduled under <strong>Other Settings → Scheduler</strong>.</p>
+        <p class="text-muted small mb-3">Auth log pulls can also be scheduled under <strong>Other Settings → Scheduler</strong>.</p>
+
+        <hr class="my-3">
+        <h6>Netevents capture (experimental)</h6>
+        <p>ClearPass can post session events directly to DashDDI as a <em>netevents target</em>. This is an alternative to pulling from the Insight API. DashDDI does not process these events yet: it saves each incoming request word for word so the payload format can be studied.</p>
+        <ol class="mb-2">
+            <li>In DashDDI, create an API token under <strong>Other Settings → API Tokens</strong>. Allow only the <code>GET|POST|PUT /api/clearpass/netevents</code> endpoint, and add the ClearPass node IPs as allowed ranges.</li>
+            <li>In ClearPass Insight, add a netevents target with the URL <code>https://&lt;dashddi-host&gt;/api/clearpass/netevents</code>. Enter any username, and the API token as the password.</li>
+        </ol>
+        <p class="mb-1">Captured requests go into the <code>clearpass_netevent_capture</code> table. This includes headers with <code>Authorization</code> redacted, and the body, which is stored as base64 when it isn't plain text. Only the newest 1,000 captures are kept. To view recent captures:</p>
+        <pre class="bg-body-secondary rounded p-3 small mb-0"><code>make db-shell
+SELECT id, received_at, client_ip, content_type, body_size, LEFT(body, 500) FROM clearpass_netevent_capture ORDER BY id DESC LIMIT 10;</code></pre>
     </div>
 </div>
 
