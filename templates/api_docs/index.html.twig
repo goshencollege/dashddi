@@ -146,6 +146,9 @@
                             <li><a class="nav-link px-2 text-start" href="#ep-subnets-create"><span class="method-post me-1">POST</span>Create</a></li>
                             <li><a class="nav-link px-2 text-start" href="#ep-subnets-update"><span class="method-patch me-1">PATCH</span>Update</a></li>
                             <li><a class="nav-link px-2 text-start" href="#ep-subnets-delete"><span class="method-delete me-1">DEL</span>Delete</a></li>
+                            <li><a class="nav-link px-2 text-start" href="#ep-subnets-available-ips"><span class="method-get me-1">GET</span>Available IPs</a></li>
+                            <li><a class="nav-link px-2 text-start" href="#ep-subnets-available-ipv6"><span class="method-get me-1">GET</span>Available IPv6</a></li>
+                            <li><a class="nav-link px-2 text-start" href="#ep-subnets-available-domains"><span class="method-get me-1">GET</span>Available Domains</a></li>
                         </ul>
                     </div>
                 </li>
@@ -180,6 +183,7 @@
                             <li><a class="nav-link px-2 text-start" href="#ep-domains-create"><span class="method-post me-1">POST</span>Create</a></li>
                             <li><a class="nav-link px-2 text-start" href="#ep-domains-update"><span class="method-patch me-1">PATCH</span>Update</a></li>
                             <li><a class="nav-link px-2 text-start" href="#ep-domains-delete"><span class="method-delete me-1">DEL</span>Delete</a></li>
+                            <li><a class="nav-link px-2 text-start" href="#ep-domains-views"><span class="method-get me-1">GET</span>Views</a></li>
                         </ul>
                     </div>
                 </li>
@@ -778,6 +782,9 @@ curl -u "token:&lt;your-token&gt;" https://example.com/api/...</code></pre>
                     <tr><td><span class="badge bg-success font-monospace">POST</span></td><td><code>/api/subnets</code></td><td class="text-muted">Create a subnet</td></tr>
                     <tr><td><span class="badge bg-warning text-dark font-monospace">PATCH</span></td><td><code>/api/subnets/{id}</code></td><td class="text-muted">Update a subnet</td></tr>
                     <tr><td><span class="badge bg-danger font-monospace">DELETE</span></td><td><code>/api/subnets/{id}</code></td><td class="text-muted">Delete a subnet</td></tr>
+                    <tr><td><span class="badge bg-primary font-monospace">GET</span></td><td><code>/api/subnets/{id}/available-ips</code></td><td class="text-muted">List unallocated IPv4 addresses</td></tr>
+                    <tr><td><span class="badge bg-primary font-monospace">GET</span></td><td><code>/api/subnets/{id}/available-ipv6</code></td><td class="text-muted">List unallocated IPv6 addresses</td></tr>
+                    <tr><td><span class="badge bg-primary font-monospace">GET</span></td><td><code>/api/subnets/{id}/available-domains</code></td><td class="text-muted">List domains and whether they're usable on this subnet</td></tr>
                 </tbody>
             </table>
 
@@ -839,6 +846,27 @@ curl -u "token:&lt;your-token&gt;" https://example.com/api/...</code></pre>
                 anchor_id: 'ep-subnets-delete',
                 method: 'DELETE', path: '/api/subnets/{id}', name: 'Delete subnet',
                 response_status: '204',
+            } %}
+
+            {% include 'api_docs/_endpoint.html.twig' with {
+                anchor_id: 'ep-subnets-available-ips',
+                method: 'GET', path: '/api/subnets/{id}/available-ips', name: 'Available IPv4 addresses',
+                notes: 'Returns up to 100 unallocated IPv4 addresses in ascending order. If the subnet has Fixed address blocks, only addresses inside those blocks are returned; otherwise the whole subnet is used, excluding the network and broadcast addresses. Returns an empty array if the subnet has no IPv4 CIDR.',
+                response_example: '[\n  "10.0.0.5",\n  "10.0.0.6",\n  "10.0.0.9"\n]',
+            } %}
+
+            {% include 'api_docs/_endpoint.html.twig' with {
+                anchor_id: 'ep-subnets-available-ipv6',
+                method: 'GET', path: '/api/subnets/{id}/available-ipv6', name: 'Available IPv6 addresses',
+                notes: 'Returns up to 50 unallocated IPv6 addresses in ascending order. If the subnet has Fixed IPv6 address blocks, only addresses inside those blocks are returned. Returns an empty array if the subnet has no IPv6 CIDR.',
+                response_example: '[\n  "2001:db8::2",\n  "2001:db8::3"\n]',
+            } %}
+
+            {% include 'api_docs/_endpoint.html.twig' with {
+                anchor_id: 'ep-subnets-available-domains',
+                method: 'GET', path: '/api/subnets/{id}/available-domains', name: 'Domains usable on a subnet',
+                notes: 'Lists every domain not marked <em>exclude from interfaces</em>, with <code>usable</code> showing whether a name in that domain can be assigned to an interface on this subnet. A domain is unusable only when both it and the subnet have DNS views assigned and they share none. Unusable domains include a <code>reason</code>.',
+                response_example: '[\n  {"id": 1, "name": "example.com", "usable": true},\n  {"id": 2, "name": "lab.example.com", "usable": false, "reason": "No views in common with this subnet"}\n]',
             } %}
         </section>
 
@@ -919,6 +947,7 @@ curl -u "token:&lt;your-token&gt;" https://example.com/api/...</code></pre>
                     <tr><td><span class="badge bg-success font-monospace">POST</span></td><td><code>/api/domains</code></td><td class="text-muted">Create a domain</td></tr>
                     <tr><td><span class="badge bg-warning text-dark font-monospace">PATCH</span></td><td><code>/api/domains/{id}</code></td><td class="text-muted">Update a domain</td></tr>
                     <tr><td><span class="badge bg-danger font-monospace">DELETE</span></td><td><code>/api/domains/{id}</code></td><td class="text-muted">Delete a domain</td></tr>
+                    <tr><td><span class="badge bg-primary font-monospace">GET</span></td><td><code>/api/domains/{id}/views</code></td><td class="text-muted">List DNS views a record in this domain can use</td></tr>
                 </tbody>
             </table>
 
@@ -976,6 +1005,15 @@ curl -u "token:&lt;your-token&gt;" https://example.com/api/...</code></pre>
                 anchor_id: 'ep-domains-delete',
                 method: 'DELETE', path: '/api/domains/{id}', name: 'Delete domain',
                 response_status: '204',
+            } %}
+
+            {% include 'api_docs/_endpoint.html.twig' with {
+                anchor_id: 'ep-domains-views',
+                method: 'GET', path: '/api/domains/{id}/views', name: 'Views for a domain',
+                query: [
+                    {name: 'subnet', type: 'integer', desc: 'Subnet ID. When given and the subnet has views assigned, only views shared by both the domain and the subnet are returned.'},
+                ],
+                response_example: '[\n  {"id": 1, "name": "internal"},\n  {"id": 2, "name": "external"}\n]',
             } %}
         </section>
 
