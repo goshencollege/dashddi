@@ -28,3 +28,8 @@
 /.phpunit.cache/
 /.phpunit.result.cache
 ###< phpunit/phpunit ###
+
+###> python ###
+__pycache__/
+*.py[cod]
+###< python ###
