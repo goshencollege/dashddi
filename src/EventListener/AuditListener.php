@@ -17,7 +17,7 @@ class AuditListener
      * Fields whose changes are system-generated and should not count as a
      * user edit — mirrors the system-only subset of ActivityLogListener::ALWAYS_IGNORED.
      */
-    private const SYSTEM_FIELDS = ['lastDhcpAt', 'lastDhcpIp', 'lastAuthAt', 'lastSyncAt', 'lastUsedAt', 'switchIp', 'switchPort'];
+    private const SYSTEM_FIELDS = ['lastDhcpAt', 'lastDhcpIp', 'lastAuthAt', 'lastSyncAt', 'lastUsedAt', 'lastNeteventAt', 'lastAuthLogPull', 'switchIp', 'switchPort'];
 
     public function __construct(private readonly TokenStorageInterface $tokenStorage) {}
 
