@@ -401,7 +401,7 @@ SELECT id, received_at, client_ip, body_size FROM clearpass_netevent_capture ORD
         </ul>
         <p class="mb-1"><strong>Pull behavior:</strong> first run fetches sessions from the past hour; subsequent runs fetch only sessions newer than the last pull; duplicates are skipped; sessions are fetched in batches of 1000.</p>
         <pre class="bg-body-secondary rounded p-3 small mb-1"><code>docker compose exec app bin/console app:pull-clearpass-logs</code></pre>
-        <p class="text-muted small mb-0">Auth log pulls can also be scheduled under <strong>Other Settings → Scheduler</strong>. If you use netevents, you can disable the scheduled pull.</p>
+        <p class="text-muted small mb-0">Auth log pulls can also be scheduled under <strong>Other Settings → Scheduler</strong>. Running the pull alongside netevents doesn't create duplicates: once a session's RADIUS accounting arrives, netevents stores it under the same session ID the pull uses (<code>&lt;Acct-Session-Id&gt;|&lt;mac&gt;</code>), and if the pull got there first the two records are merged. Sessions that have only been authenticated so far are stored under ClearPass's request ID until accounting arrives. If you use netevents, you can disable the scheduled pull.</p>
     </div>
 </div>
 

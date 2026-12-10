@@ -18,7 +18,7 @@ class ClearpassNeteventApiControllerTest extends AppWebTestCase
 
     private const BATCH =
         "1796910755,auth,{\"session_id\":\"R-test-1\",\"mac\":\"9c934eb69fde\",\"timestamp\":1796910755,\"auth_status\":\"MAB\",\"auth_method\":\"MAC-AUTH\",\"nad_ip\":\"10.254.80.2\",\"nas_port_id\":\"2/1/6\",\"roles\":[\"[User Authenticated]\"],\"enfprofiles\":[\"CX_DUR_TUN_PRINT\"],\"service\":\"DashDDI GC CX Port DUR Access\",\"username\":\"9c934eb69fde\"}\n" .
-        "1796910800,radius_acct,{\"session_id\":\"R-test-1\",\"calling_station_id\":\"9c934eb69fde\",\"framed_ip\":\"192.168.22.19\",\"nad_ip\":\"10.254.80.2\",\"nas_port_id\":\"2/1/6\",\"nas_port_type\":\"Ethernet\",\"duration\":45}\n" .
+        "1796910800,radius_acct,{\"session_id\":\"R-test-1\",\"acct_id\":\"002F00000095\",\"calling_station_id\":\"9c934eb69fde\",\"framed_ip\":\"192.168.22.19\",\"nad_ip\":\"10.254.80.2\",\"nas_port_id\":\"2/1/6\",\"nas_port_type\":\"Ethernet\",\"duration\":45}\n" .
         "1796910841,heartbeat,{\"timestamp\": 1796910841}\n";
 
     private KernelBrowser $tokenClient;
@@ -105,13 +105,38 @@ class ClearpassNeteventApiControllerTest extends AppWebTestCase
         $handler(new ProcessClearpassNeteventsMessage($server->getId(), base64_encode(self::BATCH), 'test.gz'));
 
         $this->em->clear();
-        $logs = $this->em->getRepository(ClearpassAuthLog::class)->findBy(['sessionId' => 'R-test-1']);
+        $logs = $this->em->getRepository(ClearpassAuthLog::class)->findBy(['cppmSessionId' => 'R-test-1']);
         $this->assertCount(1, $logs);
+        $this->assertSame('002F00000095|9c934eb69fde', $logs[0]->getSessionId());
         $this->assertSame('9c:93:4e:b6:9f:de', $logs[0]->getMacAddress());
         $this->assertSame('192.168.22.19', $logs[0]->getIpAddress());
         $this->assertSame('2/1/6', $logs[0]->getNasPortId());
         $this->assertSame('MAC-AUTH', $logs[0]->getAuthProtocol());
         $this->assertSame($server->getId(), $logs[0]->getClearpassServer()->getId());
+    }
+
+    public function testHandlerMergesNeteventsRowIntoPulledRowForTheSameSession(): void
+    {
+        $server = $this->makeServer();
+        $this->em->persist((new ClearpassAuthLog('002F00000095|9c934eb69fde', '9c:93:4e:b6:9f:de', new \DateTimeImmutable('@1796912000')))
+            ->setClearpassServer($server)
+            ->setAuthProtocol('Ethernet'));
+        $this->em->flush();
+
+        $handler  = static::getContainer()->get(ProcessClearpassNeteventsMessageHandler::class);
+        [$auth, $acct] = explode("\n", self::BATCH);
+        // The auth event alone creates a row under the request ID...
+        $handler(new ProcessClearpassNeteventsMessage($server->getId(), base64_encode($auth), 'a.gz'));
+        // ...and accounting then folds it into the row the pull created.
+        $handler(new ProcessClearpassNeteventsMessage($server->getId(), base64_encode($acct), 'b.gz'));
+
+        $this->em->clear();
+        $logs = $this->em->getRepository(ClearpassAuthLog::class)->findBy(['macAddress' => '9c:93:4e:b6:9f:de']);
+        $this->assertCount(1, $logs);
+        $this->assertSame('002F00000095|9c934eb69fde', $logs[0]->getSessionId());
+        $this->assertSame('R-test-1', $logs[0]->getCppmSessionId());
+        $this->assertSame('MAC-AUTH', $logs[0]->getAuthProtocol());
+        $this->assertSame(1796910755, $logs[0]->getAuthTimestamp()->getTimestamp());
     }
 
     public function testRawRequestIsCapturedOnlyWhenServerHasCaptureEnabled(): void

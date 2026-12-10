@@ -20,27 +20,33 @@ class ClearpassSessionRecorderTest extends TestCase
     private ClearpassServer $server;
     /** @var object[] */
     private array $persisted = [];
+    /** @var object[] */
+    private array $removed = [];
 
     protected function setUp(): void
     {
         $this->server    = (new ClearpassServer())->setName('cppm');
         $this->persisted = [];
+        $this->removed   = [];
     }
 
     /**
-     * @param array<string, ClearpassAuthLog> $existing
+     * @param array<string, ClearpassAuthLog> $existing       keyed by sessionId
      * @param array<string, NetworkInterface> $ifaces
+     * @param array<string, ClearpassAuthLog> $existingByCppm keyed by cppmSessionId
      */
-    private function recorder(array $existing = [], array $ifaces = []): ClearpassSessionRecorder
+    private function recorder(array $existing = [], array $ifaces = [], array $existingByCppm = []): ClearpassSessionRecorder
     {
         $logRepo = $this->createStub(ClearpassAuthLogRepository::class);
         $logRepo->method('findBySessionIds')->willReturn($existing);
+        $logRepo->method('findByCppmSessionIds')->willReturn($existingByCppm);
 
         $ifaceRepo = $this->createStub(NetworkInterfaceRepository::class);
         $ifaceRepo->method('findByMacs')->willReturn($ifaces);
 
         $em = $this->createStub(EntityManagerInterface::class);
         $em->method('persist')->willReturnCallback(function (object $o) { $this->persisted[] = $o; });
+        $em->method('remove')->willReturnCallback(function (object $o) { $this->removed[] = $o; });
 
         return new ClearpassSessionRecorder($logRepo, $ifaceRepo, $em);
     }
@@ -73,6 +79,7 @@ class ClearpassSessionRecorderTest extends TestCase
     {
         return ['timestamp' => 1796911000, 'type' => 'radius_acct', 'data' => array_merge([
             'session_id'         => 'R0019f893-17-6b1aaea3',
+            'acct_id'            => '002F00000095',
             'calling_station_id' => self::RAW_MAC,
             'framed_ip'          => '192.168.22.19',
             'nad_ip'             => '10.254.80.2',
@@ -90,6 +97,7 @@ class ClearpassSessionRecorderTest extends TestCase
         $this->assertSame(['created' => 1, 'updated' => 0, 'skipped' => 0], $result);
         [$log] = $this->persistedOf(ClearpassAuthLog::class);
         $this->assertSame('R0019f893-17-6b1aaea3', $log->getSessionId());
+        $this->assertSame('R0019f893-17-6b1aaea3', $log->getCppmSessionId());
         $this->assertSame(self::MAC, $log->getMacAddress());
         $this->assertSame(1796910755, $log->getAuthTimestamp()->getTimestamp());
         $this->assertSame('MAC-AUTH', $log->getAuthProtocol());
@@ -126,7 +134,10 @@ class ClearpassSessionRecorderTest extends TestCase
         $result = $this->recorder()->ingestNetevents($this->server, [$this->authEvent(), $this->acctEvent()]);
 
         $this->assertSame(['created' => 1, 'updated' => 1, 'skipped' => 0], $result);
+        $this->assertCount(1, $this->persistedOf(ClearpassAuthLog::class));
         [$log] = $this->persistedOf(ClearpassAuthLog::class);
+        $this->assertSame('002F00000095|' . self::RAW_MAC, $log->getSessionId());
+        $this->assertSame('R0019f893-17-6b1aaea3', $log->getCppmSessionId());
         $this->assertSame('192.168.22.19', $log->getIpAddress());
         $this->assertSame(self::RAW_MAC, $log->getUsername());
     }
@@ -209,6 +220,75 @@ class ClearpassSessionRecorderTest extends TestCase
 
         [$log] = $this->persistedOf(ClearpassAuthLog::class);
         $this->assertSame(255, mb_strlen($log->getEnforcementProfile()));
+    }
+
+    public function testAccountingKeysSessionLikeTheInsightPull(): void
+    {
+        $this->recorder()->ingestNetevents($this->server, [$this->acctEvent()]);
+
+        [$log] = $this->persistedOf(ClearpassAuthLog::class);
+        $this->assertSame('002F00000095|' . self::RAW_MAC, $log->getSessionId());
+        $this->assertSame('R0019f893-17-6b1aaea3', $log->getCppmSessionId());
+    }
+
+    public function testAccountingWithoutAcctIdKeepsRequestIdAsKey(): void
+    {
+        $this->recorder()->ingestNetevents($this->server, [$this->acctEvent(['acct_id' => ''])]);
+
+        [$log] = $this->persistedOf(ClearpassAuthLog::class);
+        $this->assertSame('R0019f893-17-6b1aaea3', $log->getSessionId());
+    }
+
+    public function testAccountingRenamesRowCreatedByEarlierAuthEvent(): void
+    {
+        $existing = (new ClearpassAuthLog('R0019f893-17-6b1aaea3', self::MAC, new \DateTimeImmutable('@1796910755')))
+            ->setCppmSessionId('R0019f893-17-6b1aaea3');
+
+        $result = $this->recorder([], [], ['R0019f893-17-6b1aaea3' => $existing])
+            ->ingestNetevents($this->server, [$this->acctEvent()]);
+
+        $this->assertSame(['created' => 0, 'updated' => 1, 'skipped' => 0], $result);
+        $this->assertSame('002F00000095|' . self::RAW_MAC, $existing->getSessionId());
+        $this->assertSame([], $this->persistedOf(ClearpassAuthLog::class));
+    }
+
+    public function testLateAuthEventFindsRenamedRowByRequestId(): void
+    {
+        $existing = (new ClearpassAuthLog('002F00000095|' . self::RAW_MAC, self::MAC, new \DateTimeImmutable('@1796910700')))
+            ->setCppmSessionId('R0019f893-17-6b1aaea3');
+
+        $result = $this->recorder([], [], ['R0019f893-17-6b1aaea3' => $existing])
+            ->ingestNetevents($this->server, [$this->authEvent()]);
+
+        $this->assertSame(['created' => 0, 'updated' => 1, 'skipped' => 0], $result);
+        $this->assertSame('002F00000095|' . self::RAW_MAC, $existing->getSessionId());
+        $this->assertSame('MAC-AUTH', $existing->getAuthProtocol());
+    }
+
+    public function testPulledRowAbsorbsNeteventsRowForTheSameSession(): void
+    {
+        $pulled = (new ClearpassAuthLog('002F00000095|' . self::RAW_MAC, self::MAC, new \DateTimeImmutable('@1796911500')))
+            ->setAuthProtocol('Ethernet')
+            ->setIpAddress('192.168.22.19');
+        $pushed = (new ClearpassAuthLog('R0019f893-17-6b1aaea3', self::MAC, new \DateTimeImmutable('@1796910755')))
+            ->setCppmSessionId('R0019f893-17-6b1aaea3')
+            ->setAuthProtocol('MAC-AUTH')
+            ->setService('DashDDI GC CX Port DUR Access')
+            ->setEnforcementProfile('CX_DUR_TUN_PRINT');
+
+        $result = $this->recorder(
+            ['002F00000095|' . self::RAW_MAC => $pulled],
+            [],
+            ['R0019f893-17-6b1aaea3' => $pushed],
+        )->ingestNetevents($this->server, [$this->acctEvent()]);
+
+        $this->assertSame(['created' => 0, 'updated' => 1, 'skipped' => 0], $result);
+        $this->assertSame([$pushed], $this->removed);
+        $this->assertSame('R0019f893-17-6b1aaea3', $pulled->getCppmSessionId());
+        $this->assertSame('MAC-AUTH', $pulled->getAuthProtocol());
+        $this->assertSame('DashDDI GC CX Port DUR Access', $pulled->getService());
+        $this->assertSame('CX_DUR_TUN_PRINT', $pulled->getEnforcementProfile());
+        $this->assertSame(1796910755, $pulled->getAuthTimestamp()->getTimestamp());
     }
 
     public function testNormaliseMacAcceptsCommonFormats(): void

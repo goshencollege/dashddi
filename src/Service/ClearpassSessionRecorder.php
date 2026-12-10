@@ -32,6 +32,11 @@ class ClearpassSessionRecorder
      * Other event types, failed authentications and events without a session ID or MAC
      * are skipped. Does not flush.
      *
+     * Sessions are keyed the way the Insight pull keys them (`<acct_id>|<mac>`) as soon
+     * as an accounting event supplies the Acct-Session-Id, so a session seen by both the
+     * pull and netevents is stored once. Before that, the key is ClearPass's request ID,
+     * which is also kept in cppmSessionId so later events can find the row.
+     *
      * @param  list<array{timestamp: int, type: string, data: array}> $events
      * @return array{created: int, updated: int, skipped: int}
      */
@@ -41,37 +46,62 @@ class ClearpassSessionRecorder
 
         $relevant = [];
         foreach ($events as $event) {
-            $sessionId = (string) ($event['data']['session_id'] ?? '');
-            $mac       = self::normaliseMac(self::eventMac($event));
-            $failed    = $event['type'] === self::TYPE_AUTH && ($event['data']['auth_status'] ?? '') === 'Failed';
+            $cppmId = (string) ($event['data']['session_id'] ?? '');
+            $mac    = self::normaliseMac(self::eventMac($event));
+            $failed = $event['type'] === self::TYPE_AUTH && ($event['data']['auth_status'] ?? '') === 'Failed';
 
             if (!in_array($event['type'], [self::TYPE_AUTH, self::TYPE_RADIUS_ACCT], true)
-                || $sessionId === '' || $mac === '' || $failed) {
+                || $cppmId === '' || $mac === '' || $failed) {
                 $skipped++;
                 continue;
             }
-            $relevant[] = [$event, $sessionId, $mac];
+            $relevant[] = ['event' => $event, 'cppmId' => $cppmId, 'mac' => $mac, 'pullKey' => self::pullKey($event, $mac)];
         }
 
         if ($relevant === []) {
             return ['created' => 0, 'updated' => 0, 'skipped' => $skipped];
         }
 
-        $logs     = $this->logRepo->findBySessionIds($server, array_values(array_unique(array_column($relevant, 1))));
-        $ifaceMap = $this->ifaceRepo->findByMacs(array_values(array_unique(array_column($relevant, 2))));
+        // Rows can be found by request ID or by pull key; keep both maps current as rows
+        // are created, renamed and merged within the batch.
+        $byCppmId = $this->logRepo->findByCppmSessionIds($server, array_values(array_unique(array_column($relevant, 'cppmId'))));
+        $byKey    = $this->logRepo->findBySessionIds($server, array_values(array_unique(array_merge(
+            array_column($relevant, 'cppmId'),
+            array_filter(array_column($relevant, 'pullKey')),
+        ))));
+        $ifaceMap = $this->ifaceRepo->findByMacs(array_values(array_unique(array_column($relevant, 'mac'))));
 
-        foreach ($relevant as [$event, $sessionId, $mac]) {
-            $log = $logs[$sessionId] ?? null;
+        foreach ($relevant as ['event' => $event, 'cppmId' => $cppmId, 'mac' => $mac, 'pullKey' => $pullKey]) {
+            $byRequest = $byCppmId[$cppmId] ?? $byKey[$cppmId] ?? null;
+            $byPull    = $pullKey !== null ? ($byKey[$pullKey] ?? null) : null;
+
+            if ($byRequest !== null && $byPull !== null && $byRequest !== $byPull) {
+                // The pull stored this session under its key and netevents stored it under
+                // the request ID: keep the pulled row and fold the netevents details into it.
+                $this->mergeInto($byPull, $byRequest);
+                unset($byKey[$byRequest->getSessionId()]);
+                $this->em->remove($byRequest);
+                $log = $byPull;
+            } else {
+                $log = $byRequest ?? $byPull;
+            }
 
             if ($log === null) {
-                $log = new ClearpassAuthLog($sessionId, $mac, self::sessionStart($event));
+                $log = new ClearpassAuthLog($pullKey ?? $cppmId, $mac, self::sessionStart($event));
                 $log->setClearpassServer($server);
                 $this->em->persist($log);
-                $logs[$sessionId] = $log;
                 $created++;
             } else {
                 $updated++;
             }
+
+            if ($pullKey !== null && $log->getSessionId() !== $pullKey) {
+                unset($byKey[$log->getSessionId()]);
+                $log->setSessionId($pullKey);
+            }
+            $log->setCppmSessionId($cppmId);
+            $byCppmId[$cppmId]            = $log;
+            $byKey[$log->getSessionId()] = $log;
 
             $event['type'] === self::TYPE_AUTH
                 ? $this->applyAuth($log, $event['data'])
@@ -140,6 +170,38 @@ class ClearpassSessionRecorder
         // Wireless accounting reports NAS-Port-Id "0", which isn't a real port.
         if (($d['nas_port_type'] ?? '') !== 'Wireless-802.11') {
             $log->setNasPortId(self::str($d['nas_port_id'] ?? null, 255) ?? $log->getNasPortId());
+        }
+    }
+
+    /**
+     * The Insight session API's ID for this session: `<Acct-Session-Id>|<mac as bare hex>`.
+     * Only accounting events carry the Acct-Session-Id.
+     */
+    private static function pullKey(array $event, string $mac): ?string
+    {
+        if ($event['type'] !== self::TYPE_RADIUS_ACCT) {
+            return null;
+        }
+        $acctId = trim((string) ($event['data']['acct_id'] ?? ''));
+        return $acctId === '' ? null : $acctId . '|' . str_replace(':', '', $mac);
+    }
+
+    /** Copies fields $target is missing from $source, and keeps the earlier start time. */
+    private function mergeInto(ClearpassAuthLog $target, ClearpassAuthLog $source): void
+    {
+        $target->setIpAddress($target->getIpAddress() ?? $source->getIpAddress());
+        $target->setUsername($target->getUsername() ?? $source->getUsername());
+        $target->setService($source->getService() ?? $target->getService());
+        // The pull stores NAS-Port-Type here; netevents has the real auth method.
+        $target->setAuthProtocol($source->getAuthProtocol() ?? $target->getAuthProtocol());
+        $target->setNasIp($target->getNasIp() ?? $source->getNasIp());
+        $target->setNasPortId($target->getNasPortId() ?? $source->getNasPortId());
+        $target->setRole($source->getRole() ?? $target->getRole());
+        $target->setEnforcementProfile($target->getEnforcementProfile() ?? $source->getEnforcementProfile());
+        $target->setVlan($target->getVlan() ?? $source->getVlan());
+        $target->setNetworkInterface($target->getNetworkInterface() ?? $source->getNetworkInterface());
+        if ($source->getAuthTimestamp() < $target->getAuthTimestamp()) {
+            $target->setAuthTimestamp($source->getAuthTimestamp());
         }
     }
 
