@@ -128,7 +128,7 @@
 <div class="card mb-4" id="clearpass-auth-logs">
     <div class="card-header fw-semibold"><i class="bi bi-shield-lock me-1"></i>ClearPass Authentication Logs</div>
     <div class="card-body">
-        <p>If ClearPass is configured, authentication events are available at <strong>DHCP → ClearPass Auth Logs</strong>. Each entry shows the MAC address, username, IP address, and authentication outcome for network access requests.</p>
+        <p>If ClearPass is configured, authentication events are available at <strong>DHCP → ClearPass Auth Logs</strong>. Each entry shows the MAC address, username, IP address, service, switch or AP and port, and the roles and VLAN ClearPass assigned. Entries arrive within seconds when ClearPass sends netevents to DashDDI, or on the pull schedule otherwise.</p>
         <p class="mb-2 text-muted small">Your filters are remembered and restored the next time you open this page, per user.</p>
         <p class="mb-0 text-muted small">See the <a href="{{ path('user_guide_servers') }}#clearpass">Servers &amp; Integrations guide → ClearPass</a> for setup details.</p>
     </div>

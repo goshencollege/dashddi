@@ -33,4 +33,5 @@ framework:
             'App\Message\RunScheduledTaskMessage':  async_bulk
             'App\Message\PullSnipeItMessage':       async_priority
             'App\Message\PullClearpassLogsMessage': async_priority
+            'App\Message\ProcessClearpassNeteventsMessage': async_priority
             'App\Message\SyslogMessage':           async_priority

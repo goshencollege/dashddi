@@ -34,6 +34,13 @@
                     <div class="form-text">Disable only for self-signed certificates in test environments.</div>
                 </div>
 
+                <div class="mb-3 form-check">
+                    {{ form_widget(form.captureNetevents, {attr: {class: 'form-check-input'}}) }}
+                    {{ form_label(form.captureNetevents, null, {label_attr: {class: 'form-check-label'}}) }}
+                    {{ form_errors(form.captureNetevents) }}
+                    <div class="form-text">Troubleshooting only. Saves every netevents request ClearPass sends, as received, keeping the newest 1,000. Captures include usernames and other personal data.</div>
+                </div>
+
                 <div class="d-flex gap-2 mt-4">
                     <button type="submit" class="btn btn-primary">
                         <i class="bi bi-check-lg me-1"></i>Save

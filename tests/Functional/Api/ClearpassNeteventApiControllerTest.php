@@ -3,13 +3,23 @@
 namespace App\Tests\Functional\Api;
 
 use App\Entity\ApiToken;
+use App\Entity\ClearpassAuthLog;
 use App\Entity\ClearpassNeteventCapture;
+use App\Entity\ClearpassServer;
+use App\Message\ProcessClearpassNeteventsMessage;
+use App\MessageHandler\ProcessClearpassNeteventsMessageHandler;
 use App\Tests\Functional\AppWebTestCase;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 
 class ClearpassNeteventApiControllerTest extends AppWebTestCase
 {
     private const ROUTE = 'api_clearpass_netevents_capture';
+    private const TOKEN = 'netevents-token';
+
+    private const BATCH =
+        "1796910755,auth,{\"session_id\":\"R-test-1\",\"mac\":\"9c934eb69fde\",\"timestamp\":1796910755,\"auth_status\":\"MAB\",\"auth_method\":\"MAC-AUTH\",\"nad_ip\":\"10.254.80.2\",\"nas_port_id\":\"2/1/6\",\"roles\":[\"[User Authenticated]\"],\"enfprofiles\":[\"CX_DUR_TUN_PRINT\"],\"service\":\"DashDDI GC CX Port DUR Access\",\"username\":\"9c934eb69fde\"}\n" .
+        "1796910800,radius_acct,{\"session_id\":\"R-test-1\",\"calling_station_id\":\"9c934eb69fde\",\"framed_ip\":\"192.168.22.19\",\"nad_ip\":\"10.254.80.2\",\"nas_port_id\":\"2/1/6\",\"nas_port_type\":\"Ethernet\",\"duration\":45}\n" .
+        "1796910841,heartbeat,{\"timestamp\": 1796910841}\n";
 
     private KernelBrowser $tokenClient;
 
@@ -19,9 +29,21 @@ class ClearpassNeteventApiControllerTest extends AppWebTestCase
         // Second client with no SAML session, so only the API token authenticates.
         $this->tokenClient = new KernelBrowser(static::$kernel);
         $this->tokenClient->disableReboot();
+
+        // Start from a known server count; the transaction rollback restores fixtures.
+        $this->em->createQuery('DELETE FROM ' . ClearpassServer::class)->execute();
     }
 
-    private function makeToken(string $raw, array $routes = [self::ROUTE]): void
+    private function makeServer(string $name = 'cppm', bool $capture = false): ClearpassServer
+    {
+        $server = (new ClearpassServer())->setName($name)->setApiUrl('https://cppm.example.com')
+            ->setClientId('dashddi')->setCaptureNetevents($capture);
+        $this->em->persist($server);
+        $this->em->flush();
+        return $server;
+    }
+
+    private function makeToken(string $raw = self::TOKEN, array $routes = [self::ROUTE]): void
     {
         $this->em->persist((new ApiToken())
             ->setName('ClearPass netevents ' . $raw)
@@ -32,99 +54,141 @@ class ClearpassNeteventApiControllerTest extends AppWebTestCase
         $this->em->flush();
     }
 
-    private function post(string $body, array $server): void
+    private function post(string $body, string $query = '', array $server = []): array
     {
         $this->em->clear();
-        $this->tokenClient->request('POST', '/api/clearpass/netevents', [], [], $server, $body);
+        $this->tokenClient->request('POST', '/api/clearpass/netevents' . $query, [], [], $server + [
+            'HTTP_AUTHORIZATION'        => 'Basic ' . base64_encode('api:' . self::TOKEN),
+            'HTTP_X_NETEVENTS_FILENAME' => '1796910755-5-NE_17-772921.gz',
+        ], $body);
+        return json_decode($this->tokenClient->getResponse()->getContent(), true) ?? [];
     }
 
-    private function latestCapture(): ?ClearpassNeteventCapture
+    private function responseCode(): int
     {
+        return $this->tokenClient->getResponse()->getStatusCode();
+    }
+
+    private function queuedMessageCount(): int
+    {
+        return (int) $this->em->getConnection()->fetchOne(
+            "SELECT COUNT(*) FROM messenger_messages WHERE queue_name = 'priority' AND body LIKE '%ProcessClearpassNeteventsMessage%'"
+        );
+    }
+
+    private function captureCount(): int
+    {
+        return (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM clearpass_netevent_capture');
+    }
+
+    public function testGzipBatchIsQueuedAndHeartbeatTimeRecorded(): void
+    {
+        $server = $this->makeServer();
+        $this->makeToken();
+        $before = $this->queuedMessageCount();
+
+        $json = $this->post(gzencode(self::BATCH));
+
+        $this->assertSame(200, $this->responseCode());
+        $this->assertTrue($json['queued']);
+        $this->assertSame($before + 1, $this->queuedMessageCount());
+        $this->assertNotNull($this->em->find(ClearpassServer::class, $server->getId())->getLastNeteventAt());
+    }
+
+    public function testHandlerCreatesOneAuthLogFromAuthAndAccountingEvents(): void
+    {
+        $server  = $this->makeServer();
+        $handler = static::getContainer()->get(ProcessClearpassNeteventsMessageHandler::class);
+
+        $handler(new ProcessClearpassNeteventsMessage($server->getId(), base64_encode(self::BATCH), 'test.gz'));
+        // Processing the same batch again (e.g. a Messenger retry) must not duplicate rows.
+        $handler(new ProcessClearpassNeteventsMessage($server->getId(), base64_encode(self::BATCH), 'test.gz'));
+
         $this->em->clear();
-        return $this->em->getRepository(ClearpassNeteventCapture::class)->findOneBy([], ['id' => 'DESC']);
+        $logs = $this->em->getRepository(ClearpassAuthLog::class)->findBy(['sessionId' => 'R-test-1']);
+        $this->assertCount(1, $logs);
+        $this->assertSame('9c:93:4e:b6:9f:de', $logs[0]->getMacAddress());
+        $this->assertSame('192.168.22.19', $logs[0]->getIpAddress());
+        $this->assertSame('2/1/6', $logs[0]->getNasPortId());
+        $this->assertSame('MAC-AUTH', $logs[0]->getAuthProtocol());
+        $this->assertSame($server->getId(), $logs[0]->getClearpassServer()->getId());
     }
 
-    public function testBasicAuthPostIsStoredVerbatimWithAuthorizationRedacted(): void
+    public function testRawRequestIsCapturedOnlyWhenServerHasCaptureEnabled(): void
     {
-        $this->makeToken('netevents-token-1');
-        $xml = '<?xml version="1.0"?><netevents><event mac="aa:bb:cc:dd:ee:ff"/></netevents>';
+        $this->makeServer(capture: false);
+        $this->makeToken();
+        $before = $this->captureCount();
 
-        $this->post($xml, [
-            'HTTP_AUTHORIZATION' => 'Basic ' . base64_encode('clearpass:netevents-token-1'),
-            'CONTENT_TYPE'       => 'application/xml',
-            'HTTP_X_CUSTOM'      => 'hello',
-        ]);
+        $this->post(gzencode(self::BATCH));
+        $this->assertSame($before, $this->captureCount());
 
-        $this->assertSame(200, $this->tokenClient->getResponse()->getStatusCode());
+        $this->em->createQuery('UPDATE ' . ClearpassServer::class . ' s SET s.captureNetevents = true')->execute();
+        $this->post(gzencode(self::BATCH));
 
-        $capture = $this->latestCapture();
-        $this->assertNotNull($capture);
-        $this->assertSame('POST', $capture->getMethod());
-        $this->assertSame($xml, $capture->getBody());
-        $this->assertSame(ClearpassNeteventCapture::ENCODING_RAW, $capture->getBodyEncoding());
-        $this->assertSame(strlen($xml), $capture->getBodySize());
-        $this->assertSame('application/xml', $capture->getContentType());
-        $this->assertSame(['hello'], $capture->getHeaders()['x-custom']);
-        $this->assertSame(['[redacted]'], $capture->getHeaders()['authorization']);
-        $this->assertFalse($capture->isTruncated());
-    }
-
-    public function testBinaryBodyIsStoredAsBase64(): void
-    {
-        $this->makeToken('netevents-token-2');
-        $gzip = gzencode('<netevents/>');
-
-        $this->post($gzip, [
-            'HTTP_AUTHORIZATION'    => 'Bearer netevents-token-2',
-            'CONTENT_TYPE'          => 'application/xml',
-            'HTTP_CONTENT_ENCODING' => 'gzip',
-        ]);
-
-        $this->assertSame(200, $this->tokenClient->getResponse()->getStatusCode());
-
-        $capture = $this->latestCapture();
+        $this->assertSame($before + 1, $this->captureCount());
+        $this->em->clear();
+        $capture = $this->em->getRepository(ClearpassNeteventCapture::class)->findOneBy([], ['id' => 'DESC']);
         $this->assertSame(ClearpassNeteventCapture::ENCODING_BASE64, $capture->getBodyEncoding());
-        $this->assertSame($gzip, base64_decode($capture->getBody()));
+        $this->assertSame(self::BATCH, gzdecode(base64_decode($capture->getBody())));
+        $this->assertSame(['[redacted]'], $capture->getHeaders()['authorization']);
     }
 
-    public function testRequestWithoutCredentialsIsRejectedAndNotStored(): void
+    public function testServerQueryParameterSelectsAmongSeveralServers(): void
     {
-        $before = $this->latestCapture()?->getId();
+        $this->makeServer('first');
+        $second = $this->makeServer('second');
+        $this->makeToken();
 
-        $this->post('<netevents/>', ['CONTENT_TYPE' => 'application/xml']);
+        $this->post(gzencode(self::BATCH));
+        $this->assertSame(422, $this->responseCode());
 
-        $this->assertSame(401, $this->tokenClient->getResponse()->getStatusCode());
-        $this->assertSame($before, $this->latestCapture()?->getId());
+        $this->post(gzencode(self::BATCH), '?server=' . $second->getId());
+        $this->assertSame(200, $this->responseCode());
+        $this->assertNotNull($this->em->find(ClearpassServer::class, $second->getId())->getLastNeteventAt());
     }
 
-    public function testPruneKeepsOnlyTheNewestCaptures(): void
+    public function testNoConfiguredServerOrUnknownIdIsRejected(): void
     {
-        $repo = $this->em->getRepository(ClearpassNeteventCapture::class);
-        $repo->pruneToNewest(0);
+        $this->makeToken();
 
-        $ids = [];
-        foreach (['a', 'b', 'c'] as $body) {
-            $capture = new ClearpassNeteventCapture('POST', '/api/clearpass/netevents', $body, ClearpassNeteventCapture::ENCODING_RAW, 1);
-            $this->em->persist($capture);
-            $this->em->flush();
-            $ids[] = $capture->getId();
-        }
+        $this->post(gzencode(self::BATCH));
+        $this->assertSame(422, $this->responseCode());
 
-        $this->assertSame(1, $repo->pruneToNewest(2));
+        $this->makeServer();
+        $this->post(gzencode(self::BATCH), '?server=999999');
+        $this->assertSame(422, $this->responseCode());
+    }
+
+    public function testCorruptGzipIsRejectedAndNotQueued(): void
+    {
+        $this->makeServer();
+        $this->makeToken();
+        $before = $this->queuedMessageCount();
+
+        $this->post("\x1f\x8b" . 'garbage');
+
+        $this->assertSame(400, $this->responseCode());
+        $this->assertSame($before, $this->queuedMessageCount());
+    }
+
+    public function testRequestWithoutCredentialsIsRejected(): void
+    {
+        $this->makeServer();
         $this->em->clear();
 
-        $remaining = array_map(fn($c) => $c->getId(), $repo->findBy([], ['id' => 'ASC']));
-        $this->assertSame([$ids[1], $ids[2]], $remaining);
+        $this->tokenClient->request('POST', '/api/clearpass/netevents', [], [], [], gzencode(self::BATCH));
+
+        $this->assertSame(401, $this->responseCode());
     }
 
     public function testTokenNotAllowedOnRouteIsRejected(): void
     {
-        $this->makeToken('netevents-token-3', ['api_hosts_list']);
+        $this->makeServer();
+        $this->makeToken(self::TOKEN, ['api_hosts_index']);
 
-        $this->post('<netevents/>', [
-            'HTTP_AUTHORIZATION' => 'Basic ' . base64_encode('clearpass:netevents-token-3'),
-        ]);
+        $this->post(gzencode(self::BATCH));
 
-        $this->assertSame(401, $this->tokenClient->getResponse()->getStatusCode());
+        $this->assertSame(401, $this->responseCode());
     }
 }
