@@ -60,4 +60,17 @@ $COMPOSE exec -T app php bin/console messenger:setup-transports --no-interaction
 echo "==> Clearing cache..."
 $COMPOSE exec -T app php bin/console cache:clear
 
+# The workers started during "up" above and loaded the previous release's compiled
+# container from the shared var/ volume (prod never checks it for staleness). They'd
+# keep running old handler code until --time-limit expires, so restart them now that
+# the cache has been rebuilt.
+echo "==> Restarting workers..."
+WORKERS=$($COMPOSE config --services | grep '^worker' || true)
+if [ -n "$WORKERS" ]; then
+    # shellcheck disable=SC2086  # word-split the service list on purpose
+    $COMPOSE restart $WORKERS
+else
+    echo "  No worker services found."
+fi
+
 echo "==> Done."
