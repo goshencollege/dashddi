@@ -43,6 +43,7 @@
                         <th>API URL</th>
                         <th>Client ID</th>
                         <th>TLS</th>
+                        <th>Last Netevent</th>
                         <th class="text-end">Actions</th>
                     </tr>
                 </thead>
@@ -57,6 +58,14 @@
                                     <span class="badge bg-success">Verified</span>
                                 {% else %}
                                     <span class="badge bg-warning text-dark">Unverified</span>
+                                {% endif %}
+                            </td>
+                            <td class="small">
+                                {% if server.lastNeteventAt %}
+                                    <span title="{{ server.lastNeteventAt|date('Y-m-d H:i:s') }}">{{ server.lastNeteventAt|date('Y-m-d H:i') }}</span>
+                                    {% if server.captureNetevents %}<span class="badge bg-info text-dark ms-1" title="Raw netevents are being captured">Capturing</span>{% endif %}
+                                {% else %}
+                                    <span class="text-muted">Never</span>
                                 {% endif %}
                             </td>
                             <td class="text-end">

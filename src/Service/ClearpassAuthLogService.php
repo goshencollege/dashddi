@@ -4,8 +4,6 @@ namespace App\Service;
 
 use App\Entity\ClearpassAuthLog;
 use App\Entity\ClearpassServer;
-use App\Entity\SwitchPortLog;
-use App\Enum\SwitchPortLogSource;
 use App\Repository\ClearpassAuthLogRepository;
 use App\Repository\NetworkInterfaceRepository;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
@@ -19,6 +17,7 @@ class ClearpassAuthLogService
         private readonly ClearpassAuthLogRepository $logRepo,
         private readonly NetworkInterfaceRepository $ifaceRepo,
         private readonly EntityManagerInterface     $em,
+        private readonly ClearpassSessionRecorder   $recorder,
     ) {}
 
     /**
@@ -134,14 +133,8 @@ class ClearpassAuthLogService
                     $iface = $ifaceMap[$mac] ?? null;
                     $log->setNetworkInterface($iface);
 
-                    if ($iface !== null && ($iface->getLastAuthAt() === null || $authTs > $iface->getLastAuthAt())) {
-                        $iface->setLastAuthAt($authTs);
-                        $iface->setSwitchIp($log->getNasIp());
-                        $iface->setSwitchPort($log->getNasPortId());
-
-                        if ($log->getNasIp() !== null && $log->getNasPortId() !== null) {
-                            $this->em->persist(new SwitchPortLog($iface, SwitchPortLogSource::ClearPass, $log->getNasIp(), $log->getNasPortId(), $authTs));
-                        }
+                    if ($iface !== null) {
+                        $this->recorder->updateInterface($iface, $log);
                     }
 
                     $this->em->persist($log);
@@ -256,10 +249,6 @@ class ClearpassAuthLogService
 
     private function normaliseMac(string $mac): string
     {
-        $hex = preg_replace('/[^0-9a-fA-F]/', '', $mac);
-        if (strlen($hex) !== 12) {
-            return '';
-        }
-        return implode(':', str_split(strtolower($hex), 2));
+        return ClearpassSessionRecorder::normaliseMac($mac);
     }
 }

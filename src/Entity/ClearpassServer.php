@@ -43,6 +43,14 @@ class ClearpassServer
     #[ORM\Column(nullable: true)]
     private ?\DateTimeImmutable $lastAuthLogPull = null;
 
+    /** Save raw netevents requests to clearpass_netevent_capture for troubleshooting. */
+    #[ORM\Column(options: ['default' => false])]
+    private bool $captureNetevents = false;
+
+    /** When the last netevents batch (including heartbeats) arrived for this server. */
+    #[ORM\Column(nullable: true)]
+    private ?\DateTimeImmutable $lastNeteventAt = null;
+
     public function getId(): ?int { return $this->id; }
 
     public function getName(): string { return $this->name; }
@@ -65,4 +73,10 @@ class ClearpassServer
 
     public function getLastAuthLogPull(): ?\DateTimeImmutable { return $this->lastAuthLogPull; }
     public function setLastAuthLogPull(?\DateTimeImmutable $dt): static { $this->lastAuthLogPull = $dt; return $this; }
+
+    public function isCaptureNetevents(): bool { return $this->captureNetevents; }
+    public function setCaptureNetevents(bool $capture): static { $this->captureNetevents = $capture; return $this; }
+
+    public function getLastNeteventAt(): ?\DateTimeImmutable { return $this->lastNeteventAt; }
+    public function setLastNeteventAt(?\DateTimeImmutable $dt): static { $this->lastNeteventAt = $dt; return $this; }
 }

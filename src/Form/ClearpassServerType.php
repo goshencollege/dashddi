@@ -38,6 +38,10 @@ class ClearpassServerType extends AbstractType
                 'label'    => 'Verify TLS certificate',
                 'required' => false,
             ])
+            ->add('captureNetevents', CheckboxType::class, [
+                'label'    => 'Capture raw netevents',
+                'required' => false,
+            ])
             ->add('description', TextareaType::class, [
                 'required' => false,
                 'attr'     => ['rows' => 2, 'placeholder' => 'Optional notes'],

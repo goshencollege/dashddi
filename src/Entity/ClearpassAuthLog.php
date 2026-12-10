@@ -16,6 +16,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(columns: ['auth_protocol'],       name: 'idx_clearpass_auth_protocol')]
 #[ORM\Index(columns: ['service'],             name: 'idx_clearpass_auth_service')]
 #[ORM\Index(columns: ['nas_ip'],              name: 'idx_clearpass_auth_nas_ip')]
+#[ORM\Index(columns: ['clearpass_server_id', 'cppm_session_id'], name: 'idx_clearpass_auth_cppm_session')]
 class ClearpassAuthLog
 {
     #[ORM\Id]
@@ -27,8 +28,17 @@ class ClearpassAuthLog
     #[ORM\JoinColumn(nullable: true, onDelete: 'SET NULL')]
     private ?ClearpassServer $clearpassServer = null;
 
+    /**
+     * Unique per server. Matches the Insight session API's ID (`<Acct-Session-Id>|<mac>`)
+     * once RADIUS accounting has been seen, so pulled and pushed records line up;
+     * until then it holds the ClearPass request ID.
+     */
     #[ORM\Column(length: 255)]
     private string $sessionId;
+
+    /** ClearPass's own request ID (e.g. R0019f893-17-6b1aaea3), from netevents. */
+    #[ORM\Column(length: 64, nullable: true)]
+    private ?string $cppmSessionId = null;
 
     #[ORM\Column(length: 17)]
     private string $macAddress;
@@ -84,6 +94,10 @@ class ClearpassAuthLog
     public function setClearpassServer(?ClearpassServer $server): static { $this->clearpassServer = $server; return $this; }
 
     public function getSessionId(): string { return $this->sessionId; }
+    public function setSessionId(string $sessionId): static { $this->sessionId = $sessionId; return $this; }
+
+    public function getCppmSessionId(): ?string { return $this->cppmSessionId; }
+    public function setCppmSessionId(?string $id): static { $this->cppmSessionId = $id; return $this; }
 
     public function getMacAddress(): string { return $this->macAddress; }
 
@@ -115,6 +129,7 @@ class ClearpassAuthLog
     public function setVlan(?string $vlan): static { $this->vlan = $vlan; return $this; }
 
     public function getAuthTimestamp(): \DateTimeImmutable { return $this->authTimestamp; }
+    public function setAuthTimestamp(\DateTimeImmutable $ts): static { $this->authTimestamp = $ts; return $this; }
 
     public function getNetworkInterface(): ?NetworkInterface { return $this->networkInterface; }
     public function setNetworkInterface(?NetworkInterface $iface): static { $this->networkInterface = $iface; return $this; }

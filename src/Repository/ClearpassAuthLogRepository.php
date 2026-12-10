@@ -161,6 +161,56 @@ class ClearpassAuthLogRepository extends ServiceEntityRepository
         );
     }
 
+    /**
+     * Returns this server's logs for the given session IDs, keyed by session ID.
+     *
+     * @param  string[] $sessionIds
+     * @return array<string, ClearpassAuthLog>
+     */
+    public function findBySessionIds(ClearpassServer $server, array $sessionIds): array
+    {
+        if (empty($sessionIds)) {
+            return [];
+        }
+
+        $map = [];
+        foreach ($this->createQueryBuilder('l')
+            ->where('l.clearpassServer = :server')
+            ->andWhere('l.sessionId IN (:ids)')
+            ->setParameter('server', $server)
+            ->setParameter('ids', $sessionIds)
+            ->getQuery()
+            ->getResult() as $log) {
+            $map[$log->getSessionId()] = $log;
+        }
+        return $map;
+    }
+
+    /**
+     * Returns this server's logs for the given ClearPass request IDs, keyed by that ID.
+     *
+     * @param  string[] $cppmSessionIds
+     * @return array<string, ClearpassAuthLog>
+     */
+    public function findByCppmSessionIds(ClearpassServer $server, array $cppmSessionIds): array
+    {
+        if (empty($cppmSessionIds)) {
+            return [];
+        }
+
+        $map = [];
+        foreach ($this->createQueryBuilder('l')
+            ->where('l.clearpassServer = :server')
+            ->andWhere('l.cppmSessionId IN (:ids)')
+            ->setParameter('server', $server)
+            ->setParameter('ids', $cppmSessionIds)
+            ->getQuery()
+            ->getResult() as $log) {
+            $map[$log->getCppmSessionId()] = $log;
+        }
+        return $map;
+    }
+
     /** Returns the most recent authTimestamp stored for the given server, or null if none. */
     public function findLatestAuthTimestamp(ClearpassServer $server): ?\DateTimeImmutable
     {
