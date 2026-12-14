@@ -325,6 +325,8 @@ else
 
   db:
     image: mysql:8.0
+    # No binary log: nothing replicates from it (compose-patches/005).
+    command: ["mysqld", "--disable-log-bin"]
     read_only: true
     environment:
       MYSQL_DATABASE: ${DB_NAME}
